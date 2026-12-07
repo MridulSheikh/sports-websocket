@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { db, pool } from "./db/db.js";
+import { db, pool } from "./db.js";
 
 try {
   const result = await db.execute<{ version: string }>(sql`SELECT version()`);
