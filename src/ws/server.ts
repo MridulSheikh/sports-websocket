@@ -2,6 +2,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { Server } from "node:http";
 import type { InferSelectModel } from "drizzle-orm";
 import { matches } from "../db/schema.js";
+import { wsArcject } from "../arcjet.js";
 
 export type Match = InferSelectModel<typeof matches>;
 type AliveSocket = WebSocket & { isAlive: boolean };
@@ -33,7 +34,24 @@ export function attachWebSocketServer(server: Server): {
     maxPayload: 1024 * 1024,
   });
 
-  wss.on("connection", (socket) => {
+  wss.on("connection", async (socket, req) => {
+
+    if(wsArcject){
+      try{
+        const decision = await wsArcject.protect(req);
+        
+        if(decision.isDenied()){
+          const code = decision.reason. isRateLimit() ? 1013 : 1008;
+          const reason = decision.reason.isRateLimit() ? 'Rate limit exceeded': 'Access denied';
+          socket.close(code, reason);
+        }
+      }catch(e){
+        console.error('WS connection error', e)
+        socket.close(1011, 'Server security error')
+        return;
+      }
+    }
+
     const client = socket as AliveSocket;
     client.isAlive = true;
 
