@@ -4,6 +4,8 @@ import type { InferSelectModel } from "drizzle-orm";
 import { matches } from "../db/schema.js";
 
 export type Match = InferSelectModel<typeof matches>;
+type AliveSocket = WebSocket & { isAlive: boolean };
+const HEARTBEAT_INTERVAL_MS = 30_000;
 
 type ServerMessage =
   | { type: "welcome" }
@@ -18,11 +20,7 @@ function sendJson(socket: WebSocket, payload: ServerMessage): void {
 
 function broadcast(wss: WebSocketServer, payload: ServerMessage): void {
   for (const client of wss.clients) {
-    if (client.readyState !== WebSocket.OPEN) {
-      continue;
-    }
-
-    client.send(JSON.stringify(payload));
+    sendJson(client, payload);
   }
 }
 
@@ -36,13 +34,44 @@ export function attachWebSocketServer(server: Server): {
   });
 
   wss.on("connection", (socket) => {
-    console.log(`WebSocket client connected (clients: ${wss.clients.size})`);
+    const client = socket as AliveSocket;
+    client.isAlive = true;
+
+    client.on("pong", () => {
+      client.isAlive = true;
+    });
+
     sendJson(socket, { type: "welcome" });
 
     socket.on("error", console.error);
     socket.on("close", () => {
-      console.log(`WebSocket client disconnected (clients: ${wss.clients.size})`);
+      console.log(
+        `WebSocket client disconnected (clients: ${wss.clients.size})`,
+      );
     });
+  });
+
+  const heartbeatInterval = setInterval(() => {
+    for (const socket of wss.clients) {
+      const client = socket as AliveSocket;
+
+      if (client.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+
+      if (!client.isAlive) {
+        client.terminate();
+        continue;
+      }
+
+      client.isAlive = false;
+      client.ping();
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+  heartbeatInterval.unref();
+
+  wss.on("close", () => {
+    clearInterval(heartbeatInterval);
   });
 
   function broadcastMatchCreated(match: Match): void {
